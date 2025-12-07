@@ -143,8 +143,14 @@ COPY --chmod=755 <<'EOF' /docker-entrypoint.sh
 #!/bin/sh
 set -e
 
-# Handle signals properly
-trap "echo 'Caught signal'; su-exec postgres pg_ctl -D $PGDATA stop -m fast; exit 0" TERM INT
+# Determine if we need su-exec (running as root) or can run directly (already postgres)
+if [ "$(id -u)" = "0" ]; then
+    EXEC_CMD="su-exec postgres"
+    trap "echo 'Caught signal'; su-exec postgres pg_ctl -D $PGDATA stop -m fast; exit 0" TERM INT
+else
+    EXEC_CMD=""
+    trap "echo 'Caught signal'; pg_ctl -D $PGDATA stop -m fast; exit 0" TERM INT
+fi
 
 # Environment variables (with defaults)
 : ${POSTGRES_USER:=postgres}
@@ -161,11 +167,16 @@ if [ ! -s "$PGDATA/PG_VERSION" ]; then
     INITDB_ARGS="--auth-host=scram-sha-256 --encoding=UTF8"
     
     if [ -n "$POSTGRES_PASSWORD" ]; then
-        INITDB_ARGS="$INITDB_ARGS --auth-local=scram-sha-256 --pwfile=-"
-        echo "$POSTGRES_PASSWORD" | su-exec postgres initdb -D "$PGDATA" $INITDB_ARGS
+        # Use a temp password file instead of stdin for compatibility
+        PWFILE=$(mktemp)
+        echo "$POSTGRES_PASSWORD" > "$PWFILE"
+        chmod 600 "$PWFILE"
+        INITDB_ARGS="$INITDB_ARGS --auth-local=scram-sha-256 --pwfile=$PWFILE"
+        $EXEC_CMD initdb -D "$PGDATA" $INITDB_ARGS
+        rm -f "$PWFILE"
     else
         INITDB_ARGS="$INITDB_ARGS --auth-local=trust"
-        su-exec postgres initdb -D "$PGDATA" $INITDB_ARGS
+        $EXEC_CMD initdb -D "$PGDATA" $INITDB_ARGS
         echo "WARNING: No POSTGRES_PASSWORD set - using trust authentication for local connections"
     fi
 
@@ -238,24 +249,24 @@ host    replication     all             0.0.0.0/0               scram-sha-256
 PGHBA
 
     # Run initialization scripts
-    su-exec postgres pg_ctl -D "$PGDATA" -l /tmp/pg_init.log start -w
+    $EXEC_CMD pg_ctl -D "$PGDATA" -l /tmp/pg_init.log start -w
     
     # Create user and database if specified
     if [ "$POSTGRES_USER" != "postgres" ]; then
         echo "Creating user: $POSTGRES_USER"
         if [ -n "$POSTGRES_PASSWORD" ]; then
-            su-exec postgres psql -c "CREATE USER \"$POSTGRES_USER\" WITH SUPERUSER PASSWORD '$POSTGRES_PASSWORD';"
+            $EXEC_CMD psql -c "CREATE USER \"$POSTGRES_USER\" WITH SUPERUSER PASSWORD '$POSTGRES_PASSWORD';"
         else
-            su-exec postgres psql -c "CREATE USER \"$POSTGRES_USER\" WITH SUPERUSER;"
+            $EXEC_CMD psql -c "CREATE USER \"$POSTGRES_USER\" WITH SUPERUSER;"
         fi
     elif [ -n "$POSTGRES_PASSWORD" ]; then
         echo "Setting password for postgres user"
-        su-exec postgres psql -c "ALTER USER postgres WITH PASSWORD '$POSTGRES_PASSWORD';"
+        $EXEC_CMD psql -c "ALTER USER postgres WITH PASSWORD '$POSTGRES_PASSWORD';"
     fi
     
     if [ "$POSTGRES_DB" != "postgres" ]; then
         echo "Creating database: $POSTGRES_DB"
-        su-exec postgres psql -c "CREATE DATABASE \"$POSTGRES_DB\" OWNER \"$POSTGRES_USER\";"
+        $EXEC_CMD psql -c "CREATE DATABASE \"$POSTGRES_DB\" OWNER \"$POSTGRES_USER\";"
     fi
     
     for f in /docker-entrypoint-initdb.d/*; do
@@ -266,11 +277,11 @@ PGHBA
                 ;;
             *.sql)
                 echo "Running $f"
-                su-exec postgres psql -f "$f"
+                $EXEC_CMD psql -f "$f"
                 ;;
             *.sql.gz)
                 echo "Running $f"
-                gunzip -c "$f" | su-exec postgres psql
+                gunzip -c "$f" | $EXEC_CMD psql
                 ;;
         esac
     done
@@ -286,21 +297,21 @@ PGHBA
             node=$(echo "$node" | xargs)  # trim whitespace
             if [ -n "$node" ]; then
                 echo "Adding data node: $node"
-                su-exec postgres psql -d "$POSTGRES_DB" -c \
+                $EXEC_CMD psql -d "$POSTGRES_DB" -c \
                     "SELECT add_data_node('$node', host => '$node', password => '$POSTGRES_PASSWORD');" || \
                     echo "Warning: Could not add data node $node (may not be ready yet)"
             fi
         done
     fi
     
-    su-exec postgres pg_ctl -D "$PGDATA" stop -m fast
+    $EXEC_CMD pg_ctl -D "$PGDATA" stop -m fast
     
     echo "PostgreSQL initialization complete."
 fi
 
 # Start PostgreSQL
 echo "Starting PostgreSQL..."
-exec su-exec postgres postgres -D "$PGDATA"
+exec $EXEC_CMD postgres -D "$PGDATA"
 EOF
 
 # Create initialization script that loads extensions

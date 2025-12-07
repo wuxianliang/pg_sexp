@@ -3,8 +3,8 @@
 
 # Container image configuration
 image:
-  repository: pg_sexp-production
-  tag: latest
+  repository: docker.io/gdiazlo/pg_sexp
+  tag: "0.1.2"
   pullPolicy: IfNotPresent
 
 # Image pull secrets for private registries
