@@ -1,0 +1,182 @@
+# Default values for pg-sexp-cluster
+# Distributed TimescaleDB cluster with pg_sexp extension
+
+# Container image configuration
+image:
+  repository: pg_sexp-production
+  tag: latest
+  pullPolicy: IfNotPresent
+
+# Image pull secrets for private registries
+imagePullSecrets: []
+
+# Override chart name
+nameOverride: ""
+fullnameOverride: ""
+
+# PostgreSQL configuration
+postgresql:
+  # Superuser credentials
+  username: postgres
+  password: ""  # Required - set via --set or values file
+  database: tsdb
+  
+  # Resource limits
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "2Gi"
+      cpu: "2"
+
+# Access node (coordinator) configuration
+access:
+  # Number of access node replicas (usually 1, can be 2 for HA with external load balancer)
+  replicas: 1
+  
+  # Storage configuration
+  storage:
+    size: 10Gi
+    storageClass: ""  # Uses default storage class if empty
+  
+  # Pod annotations
+  podAnnotations: {}
+  
+  # Node selector
+  nodeSelector: {}
+  
+  # Tolerations
+  tolerations: []
+  
+  # Affinity rules
+  affinity: {}
+  
+  # Additional PostgreSQL configuration
+  config: |
+    # Access node optimizations
+    enable_partitionwise_aggregate = on
+    jit = off
+
+# Data nodes (workers) configuration
+data:
+  # Number of data node replicas
+  replicas: 3
+  
+  # Storage configuration
+  storage:
+    size: 50Gi
+    storageClass: ""  # Uses default storage class if empty
+  
+  # Pod annotations
+  podAnnotations: {}
+  
+  # Node selector
+  nodeSelector: {}
+  
+  # Tolerations
+  tolerations: []
+  
+  # Affinity rules - prefer spreading across nodes
+  affinity:
+    podAntiAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 100
+          podAffinityTerm:
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/component: data
+            topologyKey: kubernetes.io/hostname
+  
+  # Additional PostgreSQL configuration
+  config: |
+    # Data node settings for distributed TimescaleDB
+    max_prepared_transactions = 150
+    wal_level = logical
+
+# Service configuration
+service:
+  type: ClusterIP
+  port: 5432
+  # For external access, use LoadBalancer or NodePort
+  # type: LoadBalancer
+  # loadBalancerIP: ""
+  annotations: {}
+
+# Health check configuration
+healthcheck:
+  enabled: true
+  initialDelaySeconds: 30
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 6
+  successThreshold: 1
+
+# Pod disruption budget
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+  # maxUnavailable: 1
+
+# Security context
+securityContext:
+  runAsUser: 70
+  runAsGroup: 70
+  fsGroup: 70
+
+# Container security context
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  runAsNonRoot: true
+
+# TimescaleDB specific settings
+timescaledb:
+  # Telemetry (disabled by default for privacy)
+  telemetry: off
+  # Max background workers
+  maxBackgroundWorkers: 8
+
+# Shared PostgreSQL configuration (applied to all nodes)
+sharedConfig: |
+  # Connection settings
+  listen_addresses = '*'
+  max_connections = 200
+  
+  # Memory settings (adjust based on container resources)
+  shared_buffers = 256MB
+  effective_cache_size = 1GB
+  work_mem = 16MB
+  maintenance_work_mem = 128MB
+  
+  # WAL settings
+  wal_level = replica
+  max_wal_senders = 10
+  wal_keep_size = 1GB
+  
+  # TimescaleDB settings
+  shared_preload_libraries = 'timescaledb'
+  timescaledb.telemetry_level = off
+  timescaledb.max_background_workers = 8
+  
+  # Logging
+  log_destination = 'stderr'
+  logging_collector = off
+  log_min_messages = warning
+  log_min_error_statement = error
+  
+  # Performance
+  checkpoint_completion_target = 0.9
+  default_statistics_target = 100
+  random_page_cost = 1.1
+  effective_io_concurrency = 200
+
+# Init container to wait for dependencies
+initContainers:
+  enabled: true
+
+# Service account
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}

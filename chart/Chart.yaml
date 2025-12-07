@@ -1,0 +1,17 @@
+apiVersion: v2
+name: pg-sexp-cluster
+description: Distributed TimescaleDB cluster with pg_sexp extension
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - postgresql
+  - timescaledb
+  - s-expression
+  - distributed
+  - database
+home: https://github.com/your-org/pg_sexp
+sources:
+  - https://github.com/your-org/pg_sexp
+maintainers:
+  - name: pg_sexp maintainers
