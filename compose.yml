@@ -1,0 +1,109 @@
+# TimescaleDB Distributed Cluster with pg_sexp
+#
+# This compose file sets up a distributed TimescaleDB cluster with:
+# - 1 access node (coordinator) 
+# - 2 data nodes (workers)
+#
+# All nodes include pg_sexp extension for s-expression support.
+#
+# Usage:
+#   # Build the production image first
+#   podman build -f Containerfile.production -t pg_sexp-production .
+#
+#   # Start the cluster
+#   podman-compose up -d
+#
+#   # Connect to access node
+#   psql -h localhost -p 5432 -U postgres -d tsdb
+#
+#   # Create a distributed hypertable
+#   CREATE TABLE metrics (
+#     time TIMESTAMPTZ NOT NULL,
+#     device_id INT,
+#     data sexp
+#   );
+#   SELECT create_distributed_hypertable('metrics', 'time');
+#
+#   # Scale data nodes
+#   podman-compose up -d --scale data=4
+#
+# Note: For production, use proper secrets management instead of
+# environment variables for passwords.
+
+services:
+  # Access node (coordinator) - receives queries and distributes to data nodes
+  access:
+    image: pg_sexp-production
+    container_name: tsdb-access
+    hostname: access
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-tsdb}
+      TIMESCALEDB_MODE: access
+      DATA_NODES: data1,data2
+    ports:
+      - "5432:5432"
+    volumes:
+      - access_data:/var/lib/postgresql/data
+    networks:
+      - tsdb-network
+    depends_on:
+      data1:
+        condition: service_healthy
+      data2:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Data node 1
+  data1:
+    image: pg_sexp-production
+    container_name: tsdb-data1
+    hostname: data1
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-tsdb}
+      TIMESCALEDB_MODE: data
+    volumes:
+      - data1_data:/var/lib/postgresql/data
+    networks:
+      - tsdb-network
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Data node 2
+  data2:
+    image: pg_sexp-production
+    container_name: tsdb-data2
+    hostname: data2
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-tsdb}
+      TIMESCALEDB_MODE: data
+    volumes:
+      - data2_data:/var/lib/postgresql/data
+    networks:
+      - tsdb-network
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+networks:
+  tsdb-network:
+    driver: bridge
+
+volumes:
+  access_data:
+  data1_data:
+  data2_data:
