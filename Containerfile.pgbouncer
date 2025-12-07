@@ -1,0 +1,134 @@
+# PgBouncer connection pooler for PostgreSQL
+# Based on Alpine Linux for minimal image size
+#
+# Environment variables:
+#   DB_HOST     - PostgreSQL host (required)
+#   DB_PORT     - PostgreSQL port (default: 5432)
+#   DB_USER     - PostgreSQL user (default: postgres)
+#   DB_PASSWORD - PostgreSQL password (required)
+#   DB_NAME     - Default database (default: postgres)
+#   POOL_MODE   - session, transaction, or statement (default: transaction)
+#   MAX_CLIENT_CONN     - Max client connections (default: 1000)
+#   DEFAULT_POOL_SIZE   - Default pool size per user/db (default: 20)
+#   MIN_POOL_SIZE       - Min pool size (default: 5)
+#   RESERVE_POOL_SIZE   - Reserve pool size (default: 5)
+#   AUTH_TYPE           - Auth type: md5, scram-sha-256, trust (default: scram-sha-256)
+#
+# Usage:
+#   podman build -f Containerfile.pgbouncer -t pgbouncer .
+#   podman run -e DB_HOST=postgres -e DB_PASSWORD=secret pgbouncer
+
+FROM docker.io/alpine:3.21
+
+# Install pgbouncer and dependencies
+RUN apk add --no-cache \
+    pgbouncer \
+    postgresql-client \
+    && addgroup -g 1000 -S pgbouncer 2>/dev/null || true \
+    && adduser -u 1000 -S -D -G pgbouncer -H -h /etc/pgbouncer -s /sbin/nologin pgbouncer 2>/dev/null || true \
+    && mkdir -p /etc/pgbouncer /var/log/pgbouncer /var/run/pgbouncer \
+    && chown -R pgbouncer:pgbouncer /etc/pgbouncer /var/log/pgbouncer /var/run/pgbouncer
+
+# Create entrypoint script
+COPY --chmod=755 <<'EOF' /entrypoint.sh
+#!/bin/sh
+set -e
+
+# Environment variables with defaults
+: ${DB_HOST:=localhost}
+: ${DB_PORT:=5432}
+: ${DB_USER:=postgres}
+: ${DB_NAME:=postgres}
+: ${POOL_MODE:=transaction}
+: ${MAX_CLIENT_CONN:=1000}
+: ${DEFAULT_POOL_SIZE:=20}
+: ${MIN_POOL_SIZE:=5}
+: ${RESERVE_POOL_SIZE:=5}
+: ${AUTH_TYPE:=scram-sha-256}
+: ${LISTEN_PORT:=5432}
+
+# Require password
+if [ -z "$DB_PASSWORD" ]; then
+    echo "ERROR: DB_PASSWORD environment variable is required"
+    exit 1
+fi
+
+# Generate userlist.txt for authentication
+echo "\"${DB_USER}\" \"${DB_PASSWORD}\"" > /etc/pgbouncer/userlist.txt
+chmod 600 /etc/pgbouncer/userlist.txt
+
+# Generate pgbouncer.ini
+cat > /etc/pgbouncer/pgbouncer.ini << PGBCONF
+[databases]
+* = host=${DB_HOST} port=${DB_PORT} user=${DB_USER} password=${DB_PASSWORD}
+${DB_NAME} = host=${DB_HOST} port=${DB_PORT} dbname=${DB_NAME} user=${DB_USER} password=${DB_PASSWORD}
+
+[pgbouncer]
+listen_addr = 0.0.0.0
+listen_port = ${LISTEN_PORT}
+auth_type = ${AUTH_TYPE}
+auth_file = /etc/pgbouncer/userlist.txt
+
+; Pool configuration
+pool_mode = ${POOL_MODE}
+max_client_conn = ${MAX_CLIENT_CONN}
+default_pool_size = ${DEFAULT_POOL_SIZE}
+min_pool_size = ${MIN_POOL_SIZE}
+reserve_pool_size = ${RESERVE_POOL_SIZE}
+reserve_pool_timeout = 5
+max_db_connections = 100
+max_user_connections = 100
+
+; Logging
+log_connections = 1
+log_disconnections = 1
+log_pooler_errors = 1
+stats_period = 60
+
+; Security
+server_tls_sslmode = prefer
+
+; Timeouts
+server_connect_timeout = 15
+server_login_retry = 3
+query_timeout = 0
+query_wait_timeout = 120
+client_idle_timeout = 0
+idle_transaction_timeout = 0
+
+; Admin
+admin_users = ${DB_USER}
+stats_users = ${DB_USER}
+
+; Startup parameters to ignore (for compatibility)
+ignore_startup_parameters = extra_float_digits,options
+
+; Pidfile and logfile
+pidfile = /var/run/pgbouncer/pgbouncer.pid
+logfile = /var/log/pgbouncer/pgbouncer.log
+PGBCONF
+
+echo "PgBouncer configuration:"
+echo "  Host: ${DB_HOST}:${DB_PORT}"
+echo "  User: ${DB_USER}"
+echo "  Database: ${DB_NAME}"
+echo "  Pool mode: ${POOL_MODE}"
+echo "  Max clients: ${MAX_CLIENT_CONN}"
+echo "  Pool size: ${DEFAULT_POOL_SIZE}"
+echo "  Listen port: ${LISTEN_PORT}"
+
+# Start pgbouncer
+exec pgbouncer /etc/pgbouncer/pgbouncer.ini
+EOF
+
+# Switch to pgbouncer user
+USER pgbouncer
+
+# Expose default port
+EXPOSE 5432
+
+# Health check
+HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
+    CMD pg_isready -h 127.0.0.1 -p ${LISTEN_PORT:-5432} -U pgbouncer || exit 1
+
+ENTRYPOINT ["/entrypoint.sh"]

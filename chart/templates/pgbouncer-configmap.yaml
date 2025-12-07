@@ -1,0 +1,49 @@
+{{- if .Values.pgbouncer.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pg-sexp-cluster.fullname" . }}-pgbouncer
+  labels:
+    app.kubernetes.io/component: pgbouncer
+    {{- include "pg-sexp-cluster.labels" . | nindent 4 }}
+data:
+  pgbouncer.ini: |
+    [databases]
+    * = host={{ include "pg-sexp-cluster.access.name" . }}-headless port=5432
+
+    [pgbouncer]
+    listen_addr = 0.0.0.0
+    listen_port = 5432
+    auth_type = scram-sha-256
+    auth_file = /etc/pgbouncer/userlist.txt
+    
+    ; Pool configuration
+    pool_mode = {{ .Values.pgbouncer.poolMode }}
+    max_client_conn = {{ .Values.pgbouncer.maxClientConn }}
+    default_pool_size = {{ .Values.pgbouncer.defaultPoolSize }}
+    min_pool_size = {{ .Values.pgbouncer.minPoolSize }}
+    reserve_pool_size = {{ .Values.pgbouncer.reservePoolSize }}
+    reserve_pool_timeout = {{ .Values.pgbouncer.reservePoolTimeout }}
+    max_db_connections = {{ .Values.pgbouncer.maxDbConnections }}
+    max_user_connections = {{ .Values.pgbouncer.maxUserConnections }}
+    
+    ; Logging
+    log_connections = 0
+    log_disconnections = 0
+    log_pooler_errors = 1
+    
+    ; Security
+    server_tls_sslmode = prefer
+    
+    ; Timeouts
+    server_connect_timeout = 15
+    server_login_retry = 3
+    query_timeout = 0
+    query_wait_timeout = 120
+    client_idle_timeout = 0
+    
+    ; Admin
+    admin_users = {{ .Values.postgresql.username }}
+    stats_users = {{ .Values.postgresql.username }}
+    ignore_startup_parameters = extra_float_digits,options
+{{- end }}

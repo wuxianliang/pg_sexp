@@ -103,6 +103,46 @@ service:
   # loadBalancerIP: ""
   annotations: {}
 
+# PgBouncer connection pooler
+pgbouncer:
+  enabled: true
+  replicas: 2
+  
+  image:
+    repository: docker.io/gdiazlo/pgbouncer
+    tag: "1.23.0"
+    pullPolicy: IfNotPresent
+  
+  # Pool configuration
+  poolMode: transaction  # session, transaction, or statement
+  maxClientConn: 1000
+  defaultPoolSize: 20
+  minPoolSize: 5
+  reservePoolSize: 5
+  reservePoolTimeout: 5
+  maxDbConnections: 100
+  maxUserConnections: 100
+  
+  # Resources
+  resources:
+    requests:
+      memory: "64Mi"
+      cpu: "50m"
+    limits:
+      memory: "256Mi"
+      cpu: "500m"
+  
+  # Service
+  service:
+    type: ClusterIP
+    port: 5432
+    annotations: {}
+  
+  # Node placement
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
 # Health check configuration
 healthcheck:
   enabled: true
