@@ -18,6 +18,8 @@
 #include "pg_sexp.h"
 #include "sexp_debug.h"
 #include <ctype.h>
+#include <errno.h>
+#include <math.h>
 #include <string.h>
 
 /* Forward declarations */
@@ -742,13 +744,19 @@ parse_number_or_symbol(SexpParseState *state)
         if (has_dot)
         {
             /* Float */
-            float8 val = strtod(numstr, &endptr);
+            float8 val;
             uint32 type_hash, value_hash;
+            errno = 0;
+            val = strtod(numstr, &endptr);
             if (*endptr != '\0')
             {
                 pfree(numstr);
                 goto parse_symbol;
             }
+            if (errno == ERANGE && (isinf(val) || val == 0.0))
+                ereport(ERROR,
+                        (errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                         errmsg("float \"%s\" is out of range for type sexp", numstr)));
             appendStringInfoChar(state->output, SEXP_TAG_FLOAT);
             appendBinaryStringInfo(state->output, (char *)&val, sizeof(float8));
             
@@ -766,13 +774,19 @@ parse_number_or_symbol(SexpParseState *state)
         else
         {
             /* Integer */
-            int64 val = strtoll(numstr, &endptr, 10);
+            int64 val;
             uint32 type_hash, value_hash;
+            errno = 0;
+            val = strtoll(numstr, &endptr, 10);
             if (*endptr != '\0')
             {
                 pfree(numstr);
                 goto parse_symbol;
             }
+            if (errno == ERANGE)
+                ereport(ERROR,
+                        (errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+                         errmsg("integer \"%s\" is out of range for type sexp", numstr)));
             
             /* Use small int encoding if possible */
             if (val >= SEXP_SMALLINT_MIN && val <= SEXP_SMALLINT_MAX)
