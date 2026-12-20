@@ -298,7 +298,24 @@ output_element(SexpReadState *state, StringInfo buf)
             else if (isinf(val))
                 appendStringInfoString(buf, val > 0 ? "inf" : "-inf");
             else
-                appendStringInfo(buf, "%.17g", val);
+            {
+                char    tmp[32];
+
+                snprintf(tmp, sizeof(tmp), "%.17g", val);
+                if (strchr(tmp, 'e') != NULL)
+                {
+                    /* The parser has no exponent syntax; print enough fixed digits to round-trip. */
+                    int     exp10 = (int) floor(log10(fabs(val)));
+
+                    appendStringInfo(buf, "%.*f", exp10 >= 0 ? 1 : 18 - exp10, val);
+                }
+                else
+                {
+                    appendStringInfoString(buf, tmp);
+                    if (strchr(tmp, '.') == NULL)
+                        appendStringInfoString(buf, ".0");
+                }
+            }
             break;
         }
         
