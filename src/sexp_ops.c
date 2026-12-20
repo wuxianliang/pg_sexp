@@ -780,7 +780,7 @@ sexp_cdr(Sexp *sexp)
         /* Large list: need to build SEntry table */
         SEntry *new_sentries;
         uint32 new_count = (uint32)(hdr.count - 1);
-        uint32 dummy_hash = 0;  /* TODO: compute proper hash */
+        uint32 list_hash = hash_combine(sexp_hash_uint32(new_count), sexp_hash_uint32(SEXP_TAG_LIST));
         
         new_sentries = palloc(sizeof(SEntry) * new_count);
         
@@ -810,6 +810,10 @@ sexp_cdr(Sexp *sexp)
                     default: stype = SENTRY_TYPE_NIL; break;
                 }
                 new_sentries[i] = SENTRY_MAKE(stype, offset);
+                list_hash = sexp_hash_combine(list_hash,
+                                              sexp_element_hash(scan_ptr, scan_end, state.symbols,
+                                                                state.sym_lengths, state.sym_count),
+                                              (int) i);
                 
                 /* Skip to next element */
                 temp.ptr = scan_ptr;
@@ -827,7 +831,7 @@ sexp_cdr(Sexp *sexp)
         /* Write list header */
         appendStringInfoChar(&buf, SEXP_TAG_LIST);  /* Tag with 0 in data bits */
         appendBinaryStringInfo(&buf, (char *)&new_count, sizeof(uint32));
-        appendBinaryStringInfo(&buf, (char *)&dummy_hash, sizeof(uint32));
+        appendBinaryStringInfo(&buf, (char *)&list_hash, sizeof(uint32));
         
         /* Write SEntry table */
         appendBinaryStringInfo(&buf, (char *)new_sentries, new_count * sizeof(SEntry));
