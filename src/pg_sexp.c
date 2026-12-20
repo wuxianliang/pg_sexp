@@ -11,6 +11,8 @@
 
 PG_MODULE_MAGIC;
 
+#define SEXP_BINARY_VERSION 1
+
 /* Input/Output functions */
 PG_FUNCTION_INFO_V1(sexp_in);
 PG_FUNCTION_INFO_V1(sexp_out);
@@ -83,16 +85,18 @@ Datum
 sexp_recv(PG_FUNCTION_ARGS)
 {
     StringInfo  buf = (StringInfo) PG_GETARG_POINTER(0);
-    Sexp       *result;
+    int         version = pq_getmsgint(buf, 1);
+    char       *str;
     int         nbytes;
-    
-    nbytes = buf->len - buf->cursor;
-    result = (Sexp *) palloc(nbytes + VARHDRSZ);
-    SET_VARSIZE(result, nbytes + VARHDRSZ);
-    memcpy(VARDATA(result), &buf->data[buf->cursor], nbytes);
-    buf->cursor += nbytes;
-    
-    PG_RETURN_SEXP(result);
+
+    /* The internal encoding trusts its offsets, so never accept it from clients. */
+    if (version != SEXP_BINARY_VERSION)
+        ereport(ERROR,
+                (errcode(ERRCODE_INVALID_BINARY_REPRESENTATION),
+                 errmsg("unsupported sexp binary version number %d", version)));
+
+    str = pq_getmsgtext(buf, buf->len - buf->cursor, &nbytes);
+    PG_RETURN_SEXP(sexp_parse(str, nbytes));
 }
 
 /*
@@ -102,10 +106,12 @@ Datum
 sexp_send(PG_FUNCTION_ARGS)
 {
     Sexp       *sexp = PG_GETARG_SEXP(0);
+    char       *str = sexp_to_cstring(sexp);
     StringInfoData buf;
-    
+
     pq_begintypsend(&buf);
-    pq_sendbytes(&buf, (char *) VARDATA(sexp), VARSIZE(sexp) - VARHDRSZ);
+    pq_sendint8(&buf, SEXP_BINARY_VERSION);
+    pq_sendtext(&buf, str, strlen(str));
     
     PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
 }
